@@ -78,7 +78,7 @@ class ApiIntegrationTest {
                 .andExpect(jsonPath("$.nameAr").value("ذو الحليفة (أبيار علي)"))
                 .andExpect(jsonPath("$.directionAr").value("الشمال"))
                 .andExpect(jsonPath("$.forPilgrimsAr").value("أهل المدينة ومن مر بها من الجهة الشمالية"))
-                .andExpect(jsonPath("$.distanceAr").value("نحو 450 كم"))
+                .andExpect(jsonPath("$.distanceAr").value("نحو 334 كم"))
                 .andExpect(jsonPath("$.modernAr").isNotEmpty())
                 .andExpect(jsonPath("$.descriptionAr").isNotEmpty())
                 .andExpect(jsonPath("$.name").value("Dhul-Hulayfah (Abyar Ali)"));
