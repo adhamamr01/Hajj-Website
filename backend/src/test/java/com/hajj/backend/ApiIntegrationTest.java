@@ -78,7 +78,7 @@ class ApiIntegrationTest {
                 .andExpect(jsonPath("$.nameAr").value("ذو الحليفة (أبيار علي)"))
                 .andExpect(jsonPath("$.directionAr").value("الشمال"))
                 .andExpect(jsonPath("$.forPilgrimsAr").value("أهل المدينة ومن مر بها من الجهة الشمالية"))
-                .andExpect(jsonPath("$.distanceAr").value("نحو 450 كم"))
+                .andExpect(jsonPath("$.distanceAr").value("نحو 334 كم"))
                 .andExpect(jsonPath("$.modernAr").isNotEmpty())
                 .andExpect(jsonPath("$.descriptionAr").isNotEmpty())
                 .andExpect(jsonPath("$.name").value("Dhul-Hulayfah (Abyar Ali)"));
@@ -222,16 +222,16 @@ class ApiIntegrationTest {
             mvc.perform(put("/api/admin/content/meeqat/dhul-hulayfah")
                             .header("X-Admin-Key", "test-admin-key")
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"distanceAr\":\"نحو 451 كم\"}"))
+                            .content("{\"distanceAr\":\"نحو 335 كم\"}"))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.distanceAr").value("نحو 451 كم"))
-                    .andExpect(jsonPath("$.distance").value("~450 km"))
+                    .andExpect(jsonPath("$.distanceAr").value("نحو 335 كم"))
+                    .andExpect(jsonPath("$.distance").value("~334 km"))
                     .andExpect(jsonPath("$.nameAr").value("ذو الحليفة (أبيار علي)"));
         } finally {
             mvc.perform(put("/api/admin/content/meeqat/dhul-hulayfah")
                     .header("X-Admin-Key", "test-admin-key")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"distanceAr\":\"نحو 450 كم\"}"));
+                    .content("{\"distanceAr\":\"نحو 334 كم\"}"));
         }
     }
 }
