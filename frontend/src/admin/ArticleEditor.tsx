@@ -425,9 +425,10 @@ function LanguageColumn({
 
   return (
     <fieldset lang={lang} dir={c.dir} className="rounded-xl bg-white p-4 shadow-card space-y-4">
-      <legend className="px-2 text-lg font-semibold text-primary">{c.heading}</legend>
+      {/* Floating the legend keeps it inside the card instead of on its top border */}
+      <legend className="float-start mb-3 w-full text-lg font-semibold text-primary">{c.heading}</legend>
 
-      <div>
+      <div className="clear-both">
         <label htmlFor={`title-${lang}`} className="mb-1 block text-sm font-medium text-gray-700">{c.title}</label>
         <input
           id={`title-${lang}`}

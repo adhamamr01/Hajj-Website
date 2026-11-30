@@ -199,7 +199,8 @@ describe('articles', () => {
 
       expect(await screen.findByText('On Ihram')).toBeTruthy()
       expect(screen.getByText('English summary')).toBeTruthy()
-      expect(container.querySelector('strong')?.textContent).toBe('bold')
+      // The Markdown renderer is lazy-loaded, so the body can arrive after the title
+      await waitFor(() => expect(container.querySelector('strong')?.textContent).toBe('bold'))
       expect(window.location.pathname).toBe('/p/secret-token')
       expect(api.setPageToken).toHaveBeenCalledWith('secret-token')
       expect(api.getArticle).toHaveBeenCalledWith('7')
