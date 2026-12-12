@@ -58,3 +58,15 @@ export function insertImage(value: string, start: number, end: number, url: stri
     selectionEnd: start + 2 + alt.length,
   }
 }
+
+/**
+ * Inserts plain words at [start, end), adding a space where they would otherwise touch
+ * the text around them. The cursor ends up after the inserted words.
+ */
+export function insertWords(value: string, start: number, end: number, words: string): TextEdit {
+  const before = value.slice(0, start)
+  const after = value.slice(end)
+  const text = (/\S$/.test(before) ? ' ' : '') + words + (/^[\p{L}\p{N}]/u.test(after) ? ' ' : '')
+  const cursor = start + text.length
+  return { value: before + text + after, selectionStart: cursor, selectionEnd: cursor }
+}

@@ -128,7 +128,7 @@
   .article-prose h1 { @apply text-4xl mt-8; }
   .article-prose h2 { @apply text-3xl mt-8; }
   .article-prose h3 { @apply text-2xl mt-6; }
-  :lang(ar) .article-prose h3 { font-family: 'Amiri', Georgia, serif; font-style: normal; }
+  :lang(ar) .article-prose :is(h1, h2, h3) { font-family: 'Amiri', Georgia, serif; font-style: normal; }
   .article-prose ul { @apply list-disc; padding-inline-start: 1.5rem; }
   .article-prose ol { @apply list-decimal; padding-inline-start: 1.5rem; }
   .article-prose li + li { @apply mt-1; }

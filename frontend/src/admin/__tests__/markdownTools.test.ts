@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyMarkdown, insertImage } from '../markdownTools'
+import { applyMarkdown, insertImage, insertWords } from '../markdownTools'
 
 describe('applyMarkdown', () => {
   it('wraps the selection in bold and keeps it selected', () => {
@@ -49,5 +49,15 @@ describe('insertImage', () => {
     const r = insertImage('the Kaaba here', 4, 9, 'https://x/o/a.webp')
     expect(r.value).toBe('the ![Kaaba](https://x/o/a.webp) here')
     expect(r.value.slice(r.selectionStart, r.selectionEnd)).toBe('Kaaba')
+  })
+})
+
+describe('insertWords', () => {
+  it('adds a space only where words would touch, and puts the cursor after them', () => {
+    expect(insertWords('', 0, 0, 'مكة')).toEqual({ value: 'مكة', selectionStart: 3, selectionEnd: 3 })
+    expect(insertWords('من', 2, 2, 'مكة').value).toBe('من مكة')
+    expect(insertWords('من ', 3, 3, 'مكة').value).toBe('من مكة')
+    expect(insertWords('من.', 2, 2, 'مكة').value).toBe('من مكة.')
+    expect(insertWords('old text', 0, 3, 'new').value).toBe('new text')
   })
 })
