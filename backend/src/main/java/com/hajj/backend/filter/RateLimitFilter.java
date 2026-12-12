@@ -49,7 +49,8 @@ public class RateLimitFilter implements Filter {
         "/api/links",     20,
         "/api/articles",  20,
         "/api/analytics", 60,
-        "/api/admin",     30
+        "/api/admin",     30,
+        "/api/admin/translate", 5
     );
 
     /**

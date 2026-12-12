@@ -28,7 +28,7 @@ Live: frontend on Netlify, backend + PostgreSQL self-hosted via Docker on an Ora
 
 **Flyway manages all schema changes.** Never use `ddl-auto=create` or `ddl-auto=update` in production. New migrations go in `backend/src/main/resources/db/migration/` as `V{n}__description.sql`. The full schema lives in a single `V1__create_and_seed.sql` — do not edit it once deployed, add a new `V2__...` for any future changes. `V2__drop_api_config.sql` drops the now-unused `api_config` table.
 
-**Rate limiting is hardcoded in `RateLimitFilter`.** `RATE_LIMITS` is a `Map<String, Integer>` in the filter class — path prefix → max requests per minute. Current limits: 20 req/min for public endpoints (including `/api/links` and `/api/articles`), 30 req/min for `/api/admin`, 60 req/min for `/api/analytics`. To add a new endpoint, add an entry to the map. The filter rejects any unregistered `/api/*` path with 404.
+**Rate limiting is hardcoded in `RateLimitFilter`.** `RATE_LIMITS` is a `Map<String, Integer>` in the filter class — path prefix → max requests per minute. Current limits: 20 req/min for public endpoints (including `/api/links` and `/api/articles`), 30 req/min for `/api/admin`, 5 req/min for `/api/admin/translate`, 60 req/min for `/api/analytics`. To add a new endpoint, add an entry to the map. The filter rejects any unregistered `/api/*` path with 404.
 
 **Admin endpoints require `X-Admin-Key` header.** The key is set via the `ADMIN_API_KEY` environment variable. Default for local dev: `dev-admin-key` (set in root `.env`). Production key set in the `.env` file on the Oracle Cloud VM (not committed, read by `docker-compose.prod.yml`). Auth is checked manually in each admin controller — do not replace this with Spring Security roles, it is intentionally simple for a single-admin setup.
 
@@ -103,7 +103,19 @@ A small English-only web UI for the owner, served by the frontend at a secret ad
 - **Content and links:** pages (home, journey, meeqat, boundaries) and articles with status, secret link, copy link (full `https://<site>/p/<token>`), reset link (confirm; the old link stops working), and for articles edit and delete. Filter chips All / Pages / Articles / Drafts.
 - **Editor:** English and Arabic side by side with a Markdown toolbar (bold, italic, heading, list, link, photo). Amber pills name missing required fields and Publish stays disabled until all six are filled; a live article cannot be saved with a blank field. The photo button opens a file picker (JPEG, PNG, WebP); the browser resizes the photo (longest side at most 1600 px, never upscaled) and re-encodes it as WebP at 0.85 (JPEG if WebP is unavailable), which also strips EXIF/GPS metadata, uploads it via `POST /api/admin/images`, and inserts `![](url)` at the cursor with the cursor in the alt brackets (the body is read-only while "Uploading…"). **Live preview** shows one language's fields beside the article as visitors see it (updates as you type, images included), with EN/AR and Phone/Computer (390/1280 px) toggles; `PreviewFrame` renders it in a same-origin iframe with the site's stylesheets copied in, because the styles depend on the viewport width. Both language columns stay mounted, so switching views keeps cursors and uploads. Leaving with unsaved changes asks first.
 - **Arabic with Latin letters (Yamli):** "Type with Latin letters" in the Arabic toolbar opens `YamliPad`, an iframe of `frontend/public/yamli.html`. Yamli is third-party code (free, site last updated 2017) and must never run in the admin page, where it could read the admin key: the iframe has `sandbox="allow-scripts"` (**never add `allow-same-origin`**) and can only send text back with `postMessage`; `yamli.html` refuses to load Yamli outside a sandbox. Text goes to the Arabic title, summary or body, wherever the cursor last was. Words typed in the panel go to Yamli's servers. If Yamli is down the panel says so and nothing else is affected. Its hidden advert frame steals the focus on the first key press; `YamliPad` hands it back.
+- **Translate:** see "Translation" below.
 - **Request budget:** the UI loads the list and links once (2 requests) and updates from save responses; opening an article is 1 request, Save 1, Publish 1-2. This fits comfortably in the 30/min admin limit; if it is ever hit, the UI says to wait a minute.
+
+### Translation (article editor)
+Each language column has "Translate to Arabic / English". It fills the other language's title, summary and body, asks before replacing text, and never saves or publishes. The result is marked "not reviewed" (amber pill and note) until the owner presses "Mark as reviewed"; Undo is offered until something is edited. That mark lives in the open editor only, is not stored, and does not block Publish. In Live preview the right side switches between the preview and the original.
+
+- **API:** `POST /api/admin/translate` (`X-Admin-Key`, its own 5/min limit) takes `{"from": "en"|"ar", title, summary, body}` and returns `{title, summary, body, quotations}`. Body at most 50,000 characters. 400 invalid or too long, 429 a limit is reached, 502 the service failed, 503 not configured.
+- **Provider:** `TranslationProvider` is the only thing the rest of the code knows about the service. `MicrosoftTranslationProvider` (Azure Translator, free F0 tier, 2 million characters a month with markup counted) is the only one. To move to an AI model, add another implementation and choose between them with an environment variable.
+- **Setting:** `MICROSOFT_TRANSLATOR_KEY` in the VM `.env` (a secret; empty = disabled). It is never logged or returned.
+- **Daily limit:** 64,000 characters sent per UTC day, so a leaked admin key cannot use up the month's allowance. Kept in memory, so a restart resets it.
+- **Markdown** (`MarkdownFragments`): heading and list marks, addresses, images and code stay on the server; each paragraph is sent as an HTML fragment and rebuilt. Image descriptions are translated.
+- **Quotations are never sent or translated:** `>` blocks and text in ﴿ ﴾ come back as written and are counted, because Quran and hadith need their established wording.
+- **Names** (`TranslationGlossary`): Ihram, Meeqat, Tawaf, Sa'i, the five stations, Arafat, Muzdalifah and Mina have fixed wording, because Microsoft gets them wrong. Add a name there if it comes back wrong.
 
 ### Images (OCI Object Storage)
 Article images live in an OCI Object Storage bucket that is **public-read**. The backend never signs requests: `POST /api/admin/images` (`X-Admin-Key`, 30/min admin budget) takes the raw image bytes (not multipart) with `Content-Type` `image/jpeg|png|webp`, checks the magic bytes match, rejects over 5 MB (413; read bounded, Content-Length not trusted), and PUTs `articles/<uuid>.<jpg|png|webp>` to a bucket-level **write-only pre-authenticated request (PAR) URL** with `Cache-Control: public, max-age=31536000, immutable`. It returns `201 {"url": ...}`, the PAR URL minus its `/p/<secret>` segment. 503 = not configured, 502 = the bucket refused (generic message; the PAR URL is never logged or returned). Code: `AdminImageController`, `ImageStorageService`.
@@ -158,6 +170,7 @@ docker compose -f docker-compose.prod.yml up -d --build
 - `DB_PASSWORD` — Postgres password (also used as `SPRING_DATASOURCE_PASSWORD`)
 - `ADMIN_API_KEY` — secret key for `/api/admin/*` endpoints
 - `IMAGE_UPLOAD_PAR_URL` — (optional) write-only PAR URL of the image bucket; see "Images" (empty = uploads disabled)
+- `MICROSOFT_TRANSLATOR_KEY` — (optional) Azure Translator key; see "Translation" (empty = translation disabled)
 
 (`SPRING_PROFILES_ACTIVE=prod` and the DB URL/username are hardcoded in `docker-compose.prod.yml` itself, not env-configured.)
 
@@ -189,6 +202,9 @@ Sanctuary Green theme (from Claude Design). Key tokens:
 | Backend | `ArticleLinkOnlyIntegrationTest` | Article gating in link-only mode: own token 200, another article's / a page's / no token 404, list 404, unpublished 404, admin reachable |
 | Backend | `ImageUploadIntegrationTest` | Image upload against a local fake bucket (`HttpServer`): public URL derived, bytes / Content-Type / Cache-Control forwarded, wrong or missing key 401, wrong type 400, magic-byte mismatch 400, over 5 MB 413, bucket failure 502 |
 | Backend | `ImageUploadNotConfiguredIntegrationTest` | No PAR URL: 503 with a clear message (401 still wins for a wrong key) |
+| Backend | `TranslationIntegrationTest` | Translation against a local fake Microsoft: fixed names, "and"/commas between names, quotations not sent, splitting, daily and per-minute limits, 400/401, service failures without the key |
+| Backend | `TranslationNotConfiguredIntegrationTest` | No key: 503 |
+| Backend | `MarkdownFragmentsTest` | Markdown survives splitting and rebuilding, damaged results lose nothing, very long lines |
 | Backend | `JourneyServiceTest` | `findAllOrdered()` delegation and ordering |
 | Backend | `MeeqatServiceTest` | `findAll()`, `findById()`, 404 case |
 | Backend | `BoundaryServiceTest` | `findAllBoundaries()`, `findAllBoundaryPoints()` |
@@ -201,7 +217,7 @@ Sanctuary Green theme (from Claude Design). Key tokens:
 | Frontend | `Markdown.test.tsx` | Raw HTML escaped, `javascript:`/`data:` links dropped, external links `noopener`, images only from the bucket (lazy, alt; other hosts, `..` escapes, http, `data:` dropped; none without a base) |
 | Frontend | `ArticlePage.test.tsx` | Language choice with per-field English fallback, RTL body, localised date, meta tags, not-found, retry |
 | Frontend | `AdminApp.test.tsx` | Key kept in sessionStorage only, sign out, rejected key, one list load, filters, copy/reset/delete with confirmation |
-| Frontend | `ArticleEditor.test.tsx` | Missing-field warnings, Publish blocked, save/publish/unpublish flow, unsaved-changes guards, live preview (language, width), Yamli panel (sandboxed, inserts at the cursor), toolbar |
+| Frontend | `ArticleEditor.test.tsx` | Missing-field warnings, Publish blocked, save/publish/unpublish flow, unsaved-changes guards, live preview (language, width), Yamli panel (sandboxed, inserts at the cursor), toolbar, translation (review mark, replace confirmation, undo, original beside it) |
 | Frontend | `markdownTools.test.ts` | Toolbar Markdown insertion, image insertion with the cursor in the alt text |
 | Frontend | `adminApi.test.ts` | Image upload request (raw body, content type, key), upload error mapping (503, 413/400/502 server message, 429) |
 | Frontend | `MapErrorBoundary.test.tsx` | Error catch, fallback render, reset |

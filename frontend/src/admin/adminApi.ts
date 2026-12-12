@@ -41,6 +41,14 @@ export interface ArticleFields {
   bodyAr: string
 }
 
+/** A translated text; quotations = how many were left in the original language. */
+export interface Translation {
+  title: string
+  summary: string
+  body: string
+  quotations: number
+}
+
 /** The backend refused the admin key (401/403). */
 export class AdminAuthError extends Error {
   constructor() {
@@ -79,6 +87,16 @@ export function uploadErrorMessage(err: unknown): string {
   if (status === 503) return "Image uploads aren't set up on the server yet."
   return errorMessage(err)
 }
+
+/** Like errorMessage, but a 429 can also be the daily translation limit, which the server's own message explains. */
+export function translateErrorMessage(err: unknown): string {
+  const data = (err as { response?: { data?: { error?: string } } })?.response?.data
+  return data?.error ?? errorMessage(err)
+}
+
+/** Translates a text into the other language. Nothing is saved. */
+export const translateText = (key: string, from: 'en' | 'ar', text: { title: string; summary: string; body: string }) =>
+  call<Translation>(key, 'post', '/admin/translate', { from, ...text })
 
 /** Uploads an image (already resized) and resolves to its public address. */
 export const uploadImage = async (key: string, image: Blob): Promise<string> =>

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, Bold, Heading2, Image as ImageIcon, Italic, Keyboard, Link2, List } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeft, Bold, Heading2, Image as ImageIcon, Italic, Keyboard, Languages, Link2, List } from 'lucide-react'
 import ArticleView from '../components/ArticleView'
 import type { Locale } from '../i18n/translations'
 import ConfirmDialog from './ConfirmDialog'
@@ -8,7 +8,8 @@ import { applyMarkdown, insertImage, insertWords, type MarkdownAction } from './
 import PreviewFrame from './PreviewFrame'
 import YamliPad from './YamliPad'
 import {
-  AdminAuthError, createArticle, errorMessage, getArticle, publishArticle, unpublishArticle, updateArticle, uploadErrorMessage, uploadImage,
+  AdminAuthError, createArticle, errorMessage, getArticle, publishArticle, translateErrorMessage, translateText, unpublishArticle, updateArticle,
+  uploadErrorMessage, uploadImage,
   type AdminArticle, type ArticleFields,
 } from './adminApi'
 
@@ -38,6 +39,25 @@ export function missingFields(f: ArticleFields): string[] {
 }
 
 const sameFields = (a: ArticleFields, b: ArticleFields) => REQUIRED.every(([key]) => a[key] === b[key])
+
+/** The form's field names per language. */
+const FIELDS = {
+  en: { title: 'titleEn', summary: 'summaryEn', body: 'bodyEn' },
+  ar: { title: 'titleAr', summary: 'summaryAr', body: 'bodyAr' },
+} as const
+const PARTS = ['title', 'summary', 'body'] as const
+const LANGUAGE_NAMES = { en: 'English', ar: 'Arabic' }
+const otherLocale = (l: Locale): Locale => (l === 'en' ? 'ar' : 'en')
+
+const isBlank = (s: string) => s.trim() === ''
+
+/** A machine translation the owner has not reviewed yet. */
+interface Review {
+  quotations: number
+  /** The fields as translated, and as they were before (for Undo). */
+  translated: Partial<ArticleFields>
+  before: Partial<ArticleFields>
+}
 
 const PHONE_WIDTH = 390
 const COMPUTER_WIDTH = 1280
@@ -71,7 +91,12 @@ export default function ArticleEditor({ adminKey, articleId, onSaved, onBack, on
   const [previewing, setPreviewing] = useState(false)
   const [previewLocale, setPreviewLocale] = useState<Locale>('en')
   const [previewWidth, setPreviewWidth] = useState(PHONE_WIDTH)
+  const [comparing, setComparing] = useState(false)
   const [confirmLeave, setConfirmLeave] = useState(false)
+  const [confirmTranslate, setConfirmTranslate] = useState<Locale | null>(null)
+  const [translatingTo, setTranslatingTo] = useState<Locale | null>(null)
+  const [reviews, setReviews] = useState<Partial<Record<Locale, Review>>>({})
+  const [uploads, setUploads] = useState(0)
   const [loadTick, setLoadTick] = useState(0)
 
   useEffect(() => {
@@ -104,6 +129,7 @@ export default function ArticleEditor({ adminKey, articleId, onSaved, onBack, on
   const published = meta.status === 'PUBLISHED'
   // A live article must stay complete: saving it with a blank field would put a gap in front of visitors.
   const saveBlocked = published && missing.length > 0
+  const locked = busy || translatingTo !== null
   const nothingToSave = meta.id === null ? sameFields(form, EMPTY) : !dirty
 
   // Warn before the tab closes or reloads with unsaved changes.
@@ -175,6 +201,53 @@ export default function ArticleEditor({ adminKey, articleId, onSaved, onBack, on
       setNotice('Unpublished. The article is a draft again; its link is kept.')
     })
 
+  const setReview = (l: Locale, review?: Review) => setReviews((r) => ({ ...r, [l]: review }))
+
+  /** Fills the other language with a translation of `from`. Saves nothing. */
+  const translate = async (from: Locale) => {
+    const to = otherLocale(from)
+    setConfirmTranslate(null)
+    setTranslatingTo(to)
+    setError(null)
+    setNotice(null)
+    try {
+      const source = FIELDS[from]
+      const result = await translateText(adminKey, from, {
+        title: form[source.title],
+        summary: form[source.summary],
+        body: form[source.body],
+      })
+      const translated: Partial<ArticleFields> = {}
+      const before: Partial<ArticleFields> = {}
+      for (const part of PARTS) {
+        if (isBlank(form[source[part]])) continue // nothing was translated, so keep what is there
+        translated[FIELDS[to][part]] = result[part]
+        before[FIELDS[to][part]] = form[FIELDS[to][part]]
+      }
+      setForm((f) => ({ ...f, ...translated }))
+      setReview(to, { quotations: result.quotations, translated, before })
+      setPreviewLocale(to)
+      setComparing(false)
+    } catch (err) {
+      if (err instanceof AdminAuthError) onAuthError()
+      else setError(translateErrorMessage(err))
+    } finally {
+      setTranslatingTo(null)
+    }
+  }
+
+  const askTranslate = (from: Locale) => {
+    const to = otherLocale(from)
+    const replacesText = PARTS.some((part) => !isBlank(form[FIELDS[from][part]]) && !isBlank(form[FIELDS[to][part]]))
+    if (replacesText) setConfirmTranslate(from)
+    else void translate(from)
+  }
+
+  const undoTranslation = (l: Locale, review: Review) => {
+    setForm((f) => ({ ...f, ...review.before }))
+    setReview(l)
+  }
+
   const goBack = () => (dirty ? setConfirmLeave(true) : onBack())
 
   if (loading) {
@@ -197,6 +270,7 @@ export default function ArticleEditor({ adminKey, articleId, onSaved, onBack, on
     )
   }
 
+  const shownLocale = comparing ? otherLocale(previewLocale) : previewLocale
   const focusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1'
 
   return (
@@ -224,6 +298,11 @@ export default function ArticleEditor({ adminKey, articleId, onSaved, onBack, on
                 {label} missing
               </li>
             ))}
+            {(['en', 'ar'] as Locale[]).map((l) => reviews[l] && (
+              <li key={l} className="rounded-full bg-amber-100 px-3 py-1 text-sm font-medium text-amber-800">
+                {LANGUAGE_NAMES[l]} translation not reviewed
+              </li>
+            ))}
             {missing.length === 0 && (
               <li className="rounded-full bg-green-100 px-3 py-1 text-sm font-medium text-green-800">Ready to publish</li>
             )}
@@ -234,7 +313,7 @@ export default function ArticleEditor({ adminKey, articleId, onSaved, onBack, on
           <button
             type="button"
             onClick={save}
-            disabled={busy || nothingToSave || saveBlocked}
+            disabled={locked || nothingToSave || saveBlocked}
             className={`rounded-lg border border-primary bg-white px-4 py-2 font-medium text-primary hover:bg-green-50 disabled:cursor-not-allowed disabled:opacity-50 ${focusRing}`}
           >
             {published ? 'Save changes' : 'Save draft'}
@@ -243,7 +322,7 @@ export default function ArticleEditor({ adminKey, articleId, onSaved, onBack, on
             <button
               type="button"
               onClick={unpublish}
-              disabled={busy}
+              disabled={locked}
               className={`rounded-lg bg-amber-600 px-4 py-2 font-medium text-white hover:bg-amber-700 disabled:opacity-50 ${focusRing}`}
             >
               Unpublish
@@ -252,7 +331,7 @@ export default function ArticleEditor({ adminKey, articleId, onSaved, onBack, on
             <button
               type="button"
               onClick={publish}
-              disabled={busy || missing.length > 0}
+              disabled={locked || missing.length > 0}
               aria-describedby={missing.length > 0 ? 'publish-hint' : undefined}
               className={`rounded-lg bg-primary px-4 py-2 font-medium text-white hover:bg-primary-light disabled:cursor-not-allowed disabled:opacity-50 ${focusRing}`}
             >
@@ -296,6 +375,15 @@ export default function ArticleEditor({ adminKey, articleId, onSaved, onBack, on
               options={[[PHONE_WIDTH, 'Phone'], [COMPUTER_WIDTH, 'Computer']]}
               onChange={setPreviewWidth}
             />
+            <Choice
+              label="Right side"
+              value={comparing}
+              options={[
+                [false, 'Preview'],
+                [true, `${reviews[previewLocale] ? 'Original' : 'Compare'} (${LANGUAGE_NAMES[otherLocale(previewLocale)]})`],
+              ]}
+              onChange={setComparing}
+            />
           </>
         )}
       </div>
@@ -312,24 +400,51 @@ export default function ArticleEditor({ adminKey, articleId, onSaved, onBack, on
             adminKey={adminKey}
             onError={setError}
             onAuthError={onAuthError}
+            locked={translatingTo !== null}
+            onUploading={(started) => setUploads((n) => n + (started ? 1 : -1))}
+            translating={translatingTo === otherLocale(l)}
+            onTranslate={() => askTranslate(l)}
+            canTranslate={!locked && uploads === 0 && PARTS.some((part) => !isBlank(form[FIELDS[l][part]]))}
+            note={<ReviewNote
+              translating={translatingTo === l}
+              review={reviews[l]}
+              original={LANGUAGE_NAMES[otherLocale(l)]}
+              form={form}
+              onReviewed={() => setReview(l)}
+              onUndo={undoTranslation.bind(null, l)}
+            />}
           />
         ))}
         {previewing && (
           <div className="self-start rounded-xl border border-gray-200 bg-gray-100 p-3 md:sticky md:top-4">
-            <p className="mb-2 text-sm text-gray-600">This is how visitors will see it. It updates as you type.</p>
-            <PreviewFrame width={previewWidth} locale={previewLocale}>
+            <p className="mb-2 text-sm text-gray-600">
+              {comparing
+                ? `The ${LANGUAGE_NAMES[shownLocale]} text, to compare with.`
+                : 'This is how visitors will see it. It updates as you type.'}
+            </p>
+            <PreviewFrame width={previewWidth} locale={shownLocale}>
               <ArticleView
                 article={{
                   id: meta.id ?? 0,
                   ...form,
                   publishedAt: meta.publishedAt ?? new Date().toISOString(),
                 }}
-                locale={previewLocale}
+                locale={shownLocale}
               />
             </PreviewFrame>
           </div>
         )}
       </div>
+
+      {confirmTranslate && (
+        <ConfirmDialog
+          title={`Replace the ${LANGUAGE_NAMES[otherLocale(confirmTranslate)]} text?`}
+          message={`The translation replaces the ${LANGUAGE_NAMES[otherLocale(confirmTranslate)]} text you already have. You can undo it until you edit it.`}
+          confirmLabel="Replace it"
+          onConfirm={() => void translate(confirmTranslate)}
+          onCancel={() => setConfirmTranslate(null)}
+        />
+      )}
 
       {confirmLeave && (
         <ConfirmDialog
@@ -342,6 +457,48 @@ export default function ArticleEditor({ adminKey, articleId, onSaved, onBack, on
         />
       )}
     </section>
+  )
+}
+
+/** Says that a column holds a machine translation, until the owner has reviewed it. */
+function ReviewNote({
+  translating,
+  review,
+  original,
+  form,
+  onReviewed,
+  onUndo,
+}: {
+  translating: boolean
+  review: Review | undefined
+  original: string
+  form: ArticleFields
+  onReviewed: () => void
+  onUndo: (review: Review) => void
+}) {
+  const button =
+    'rounded-lg border border-primary px-3 py-1 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1'
+  // Undo would throw away edits made since, so it is offered only while there are none.
+  const unedited = review && (Object.keys(review.translated) as (keyof ArticleFields)[]).every((k) => form[k] === review.translated[k])
+  return (
+    <div lang="en" dir="ltr" role="status" className="clear-both text-sm">
+      {translating && <p className="rounded-lg bg-amber-100 px-3 py-2 text-amber-900">Translating…</p>}
+      {!translating && review && (
+        <div className="rounded-lg bg-amber-100 px-3 py-2 text-amber-900">
+          <p>
+            Translated, not reviewed yet.
+            {review.quotations > 0 &&
+              ` ${review.quotations} ${review.quotations === 1 ? 'quotation was' : 'quotations were'} left in ${original}: replace with the established wording.`}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" onClick={onReviewed} className={`${button} bg-primary text-white hover:bg-primary-light`}>Mark as reviewed</button>
+            {unedited && (
+              <button type="button" onClick={() => onUndo(review)} className={`${button} bg-white text-primary hover:bg-green-50`}>Undo</button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -383,7 +540,7 @@ const COPY = {
     summary: 'Summary',
     body: 'Body (Markdown)',
     dir: 'ltr' as const,
-    fields: { title: 'titleEn', summary: 'summaryEn', body: 'bodyEn' } as const,
+    fields: FIELDS.en,
   },
   ar: {
     heading: 'العربية',
@@ -391,7 +548,7 @@ const COPY = {
     summary: 'الملخص',
     body: 'النص (Markdown)',
     dir: 'rtl' as const,
-    fields: { title: 'titleAr', summary: 'summaryAr', body: 'bodyAr' } as const,
+    fields: FIELDS.ar,
   },
 }
 
@@ -413,6 +570,12 @@ function LanguageColumn({
   adminKey,
   onError,
   onAuthError,
+  locked,
+  onUploading,
+  translating,
+  onTranslate,
+  canTranslate,
+  note,
 }: {
   lang: 'en' | 'ar'
   hidden: boolean
@@ -421,6 +584,14 @@ function LanguageColumn({
   adminKey: string
   onError: (message: string | null) => void
   onAuthError: () => void
+  /** No changes while a translation runs. */
+  locked: boolean
+  onUploading: (started: boolean) => void
+  /** This column's text is being translated. */
+  translating: boolean
+  onTranslate: () => void
+  canTranslate: boolean
+  note: ReactNode
 }) {
   const c = COPY[lang]
   const bodyRef = useRef<HTMLTextAreaElement>(null)
@@ -449,7 +620,7 @@ function LanguageColumn({
   const insertArabic = (words: string) => {
     const field = lastField.current ?? 'body'
     const el = elements[field].current
-    if (!el || uploading) return
+    if (!el || uploading || locked) return
     const end = el.value.length
     const edit = insertWords(
       el.value,
@@ -476,6 +647,7 @@ function LanguageColumn({
     // The textarea is read-only while uploading, so this position is still valid afterwards.
     const { selectionStart, selectionEnd } = ta
     setUploading(true)
+    onUploading(true)
     onError(null)
     try {
       const url = await uploadImage(adminKey, await prepareImage(file))
@@ -487,6 +659,7 @@ function LanguageColumn({
       else onError(uploadErrorMessage(err))
     } finally {
       setUploading(false)
+      onUploading(false)
     }
   }
 
@@ -495,9 +668,26 @@ function LanguageColumn({
     'rounded p-2 text-gray-700 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent'
 
   return (
-    <fieldset lang={lang} dir={c.dir} hidden={hidden} className="min-w-0 self-start rounded-xl bg-white p-4 shadow-card space-y-4">
+    <fieldset aria-label={c.heading} disabled={locked} lang={lang} dir={c.dir} hidden={hidden} className="min-w-0 self-start rounded-xl bg-white p-4 shadow-card space-y-4">
       {/* Floating the legend keeps it inside the card instead of on its top border */}
-      <legend className="float-start mb-3 w-full text-lg font-semibold text-primary">{c.heading}</legend>
+      <legend className="float-start mb-3 w-full text-lg font-semibold text-primary">
+        <span className="flex flex-wrap items-center justify-between gap-2">
+          {c.heading}
+          <button
+            type="button"
+            lang="en"
+            dir="ltr"
+            onClick={onTranslate}
+            disabled={!canTranslate}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-primary bg-white px-3 py-1 text-sm font-medium text-primary hover:bg-green-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Languages size={16} aria-hidden="true" />
+            {translating ? 'Translating…' : `Translate to ${LANGUAGE_NAMES[otherLocale(lang)]}`}
+          </button>
+        </span>
+      </legend>
+
+      {note}
 
       <div className="clear-both">
         <label htmlFor={`title-${lang}`} className="mb-1 block text-sm font-medium text-gray-700">{c.title}</label>
