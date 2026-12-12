@@ -1,0 +1,79 @@
+<!doctype html>
+<!--
+  Typing Arabic with Latin letters (Yamli), shown in the admin editor in an iframe.
+
+  Yamli is third-party code, so it must never run in the admin page itself, where it
+  could read the admin key. The iframe uses sandbox="allow-scripts" (never add
+  allow-same-origin): this page then has its own opaque origin, cannot reach the admin
+  page or its storage, and can only hand text back with postMessage. It does not load
+  Yamli when opened any other way.
+
+  It is a real file rather than srcdoc because Yamli uses https only when
+  location.protocol is https:.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Type Arabic with Latin letters</title>
+<style>
+  body { margin: 0; padding: 2px; font: 16px/1.6 'Segoe UI', Tahoma, sans-serif; color: #1f2937; }
+  textarea { width: 100%; box-sizing: border-box; height: 72px; padding: 8px 12px; font: inherit; border: 1px solid #d1d5db; border-radius: 8px; resize: none; }
+  button { margin-top: 34px; padding: 8px 16px; font: 500 14px 'Segoe UI', Tahoma, sans-serif; color: #fff; background: #1a5f3f; border: 0; border-radius: 8px; cursor: pointer; }
+  textarea:focus, button:focus-visible { outline: 2px solid #1a5f3f; outline-offset: 0; }
+  #message { margin: 8px 0 0; font-size: 14px; color: #92400e; }
+</style>
+</head>
+<body>
+<div id="pad" hidden>
+  <textarea id="text" dir="rtl" lang="ar" aria-label="Type Arabic with Latin letters"></textarea>
+  <button id="insert" type="button">Insert</button>
+</div>
+<p id="message" role="status">Loading Yamli…</p>
+<script>
+  var pad = document.getElementById('pad')
+  var text = document.getElementById('text')
+  var message = document.getElementById('message')
+  var asked = null
+
+  document.getElementById('insert').onclick = function () {
+    var value = text.value.trim()
+    // Clicking Insert straight after a word leaves it in Latin letters: ask once before inserting it like that.
+    if (/[a-z]/i.test(value) && asked !== value) {
+      asked = value
+      message.textContent = 'Some words are still in Latin letters. Press space after a word to convert it, or Insert again to keep them.'
+      message.hidden = false
+      text.focus()
+      return
+    }
+    if (value) parent.postMessage({ type: 'yamli-insert', text: value }, '*')
+    asked = null
+    message.hidden = true
+    text.value = ''
+    text.focus()
+  }
+
+  // The admin page hands the focus back here when Yamli's advert frame makes the box lose it.
+  window.addEventListener('message', function (e) {
+    if (e.source === parent && e.data === 'yamli-focus') text.focus()
+  })
+
+  if (self.origin === 'null') {
+    // Yamli keeps its settings in cookies, which a sandboxed page may not touch.
+    Object.defineProperty(document, 'cookie', { get: function () { return '' }, set: function () {} })
+    // Written into the page while it loads: added later, Yamli misses the page's ready event and never starts.
+    document.write('<script src="https://api.yamli.com/js/yamli_api.js"><\/script>')
+  }
+</script>
+<script>
+  if (typeof Yamli === 'object' && Yamli.init({ uiLanguage: 'en', startMode: 'on' })) {
+    Yamli.yamlify('text', { settingsPlacement: 'bottomLeft' })
+    message.hidden = true
+    pad.hidden = false
+  } else {
+    message.textContent = 'Yamli could not be loaded. You can still type with an Arabic keyboard.'
+  }
+</script>
+</body>
+</html>

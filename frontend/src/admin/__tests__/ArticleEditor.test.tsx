@@ -245,24 +245,95 @@ describe('unsaved changes', () => {
   })
 })
 
-describe('preview', () => {
-  it('renders the article as visitors see it, with an English/Arabic toggle', () => {
-    const { container } = open()
+describe('live preview', () => {
+  const frame = () => screen.getByTitle('Article preview') as HTMLIFrameElement
+  const shown = () => within(frame().contentDocument!.body)
+
+  it('shows the article beside the text in its own frame, in the chosen language', () => {
+    open()
     fillEverything()
     type('Body (Markdown)', 'Some **bold** words')
     type('النص (Markdown)', 'كلمات **غامقة**')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Live preview' }))
 
-    expect(screen.getByRole('heading', { level: 1, name: 'English title' })).toBeTruthy()
-    expect(container.querySelector('strong')?.textContent).toBe('bold')
-    expect(container.querySelector('article')?.getAttribute('dir')).toBe('ltr')
+    expect(shown().getByRole('heading', { level: 1, name: 'English title' })).toBeTruthy()
+    expect(shown().getByText('bold').tagName).toBe('STRONG')
+    expect(frame().contentDocument!.documentElement.lang).toBe('en')
 
     fireEvent.click(screen.getByRole('button', { name: 'العربية' }))
 
-    expect(screen.getByRole('heading', { level: 1, name: 'عنوان' })).toBeTruthy()
-    expect(container.querySelector('strong')?.textContent).toBe('غامقة')
-    expect(container.querySelector('article')?.getAttribute('dir')).toBe('rtl')
+    expect(shown().getByRole('heading', { level: 1, name: 'عنوان' })).toBeTruthy()
+    expect(shown().getByText('غامقة')).toBeTruthy()
+    expect(frame().contentDocument!.documentElement.dir).toBe('rtl')
+  })
+
+  it('updates as you type and shows only the language being written', () => {
+    open()
+    fireEvent.click(screen.getByRole('button', { name: 'Live preview' }))
+    expect((screen.getByLabelText('العنوان').closest('fieldset') as HTMLElement).hidden).toBe(true)
+
+    type('Title', 'Typed just now')
+
+    expect(shown().getByRole('heading', { level: 1, name: 'Typed just now' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Both languages' }))
+    expect(screen.queryByTitle('Article preview')).toBeNull()
+    expect((screen.getByLabelText('العنوان').closest('fieldset') as HTMLElement).hidden).toBe(false)
+  })
+
+  it('switches between a phone and a computer width', () => {
+    open()
+    fireEvent.click(screen.getByRole('button', { name: 'Live preview' }))
+    expect(frame().style.width).toBe('390px')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Computer' }))
+
+    expect(frame().style.width).toBe('1280px')
+  })
+})
+
+describe('typing Arabic with Latin letters', () => {
+  const openPad = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Type with Latin letters' }))
+    return screen.getByTitle('Type Arabic with Latin letters') as HTMLIFrameElement
+  }
+  const send = (source: Window | null, data: unknown) =>
+    fireEvent(window, new MessageEvent('message', { source, data }))
+
+  it('keeps Yamli in a sandbox that cannot reach the admin page', () => {
+    open()
+    expect(openPad().getAttribute('sandbox')).toBe('allow-scripts')
+  })
+
+  it('inserts the text where the cursor last was, and only for messages from the panel', () => {
+    open()
+    const body = screen.getByLabelText('النص (Markdown)') as HTMLTextAreaElement
+    type('النص (Markdown)', 'من إلى')
+    fireEvent.focus(body)
+    body.setSelectionRange(2, 2)
+    const pad = openPad()
+
+    send(window, { type: 'yamli-insert', text: 'غير موثوق' })
+    expect(body.value).toBe('من إلى')
+
+    send(pad.contentWindow, { type: 'yamli-insert', text: 'مكة' })
+    expect(body.value).toBe('من مكة إلى')
+
+    send(pad.contentWindow, { type: 'yamli-insert', text: 'المكرمة' })
+    expect(body.value).toBe('من مكة المكرمة إلى')
+  })
+
+  it('can fill the title too, and goes to the end of the body when no field was used yet', () => {
+    open()
+    type('النص (Markdown)', 'نص')
+    const pad = openPad()
+    send(pad.contentWindow, { type: 'yamli-insert', text: 'الحج' })
+    expect((screen.getByLabelText('النص (Markdown)') as HTMLTextAreaElement).value).toBe('نص الحج')
+
+    fireEvent.focus(screen.getByLabelText('العنوان'))
+    send(pad.contentWindow, { type: 'yamli-insert', text: 'الإحرام' })
+    expect((screen.getByLabelText('العنوان') as HTMLInputElement).value).toBe('الإحرام')
   })
 })
 

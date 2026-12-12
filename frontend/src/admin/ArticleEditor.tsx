@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, Bold, Heading2, Image as ImageIcon, Italic, Link2, List } from 'lucide-react'
+import { ArrowLeft, Bold, Heading2, Image as ImageIcon, Italic, Keyboard, Link2, List } from 'lucide-react'
 import ArticleView from '../components/ArticleView'
 import type { Locale } from '../i18n/translations'
 import ConfirmDialog from './ConfirmDialog'
 import { prepareImage } from './imageTools'
-import { applyMarkdown, insertImage, type MarkdownAction } from './markdownTools'
+import { applyMarkdown, insertImage, insertWords, type MarkdownAction } from './markdownTools'
+import PreviewFrame from './PreviewFrame'
+import YamliPad from './YamliPad'
 import {
   AdminAuthError, createArticle, errorMessage, getArticle, publishArticle, unpublishArticle, updateArticle, uploadErrorMessage, uploadImage,
   type AdminArticle, type ArticleFields,
@@ -37,6 +39,9 @@ export function missingFields(f: ArticleFields): string[] {
 
 const sameFields = (a: ArticleFields, b: ArticleFields) => REQUIRED.every(([key]) => a[key] === b[key])
 
+const PHONE_WIDTH = 390
+const COMPUTER_WIDTH = 1280
+
 interface Meta {
   id: number | null
   status: 'DRAFT' | 'PUBLISHED'
@@ -53,7 +58,7 @@ interface Props {
   onAuthError: () => void
 }
 
-/** Screen 2: write an article in English and Arabic side by side. */
+/** Screen 2: write an article, with both languages side by side or one language beside a live preview. */
 export default function ArticleEditor({ adminKey, articleId, onSaved, onBack, onAuthError }: Props) {
   const [form, setForm] = useState<ArticleFields>(EMPTY)
   const [saved, setSaved] = useState<ArticleFields>(EMPTY)
@@ -65,6 +70,7 @@ export default function ArticleEditor({ adminKey, articleId, onSaved, onBack, on
   const [notice, setNotice] = useState<string | null>(null)
   const [previewing, setPreviewing] = useState(false)
   const [previewLocale, setPreviewLocale] = useState<Locale>('en')
+  const [previewWidth, setPreviewWidth] = useState(PHONE_WIDTH)
   const [confirmLeave, setConfirmLeave] = useState(false)
   const [loadTick, setLoadTick] = useState(0)
 
@@ -227,14 +233,6 @@ export default function ArticleEditor({ adminKey, articleId, onSaved, onBack, on
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            aria-pressed={previewing}
-            onClick={() => setPreviewing((p) => !p)}
-            className={`rounded-lg border border-gray-300 bg-white px-4 py-2 font-medium text-gray-700 hover:bg-gray-50 ${focusRing}`}
-          >
-            {previewing ? 'Back to editing' : 'Preview'}
-          </button>
-          <button
-            type="button"
             onClick={save}
             disabled={busy || nothingToSave || saveBlocked}
             className={`rounded-lg border border-primary bg-white px-4 py-2 font-medium text-primary hover:bg-green-50 disabled:cursor-not-allowed disabled:opacity-50 ${focusRing}`}
@@ -282,41 +280,56 @@ export default function ArticleEditor({ adminKey, articleId, onSaved, onBack, on
         <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-red-700">{error}</p>
       )}
 
-      {previewing ? (
-        <div className="mt-2">
-          <div className="mb-3 flex items-center gap-2" role="group" aria-label="Preview language">
-            {(['en', 'ar'] as Locale[]).map((l) => (
-              <button
-                key={l}
-                type="button"
-                aria-pressed={previewLocale === l}
-                onClick={() => setPreviewLocale(l)}
-                className={`rounded-full border px-4 py-1.5 text-sm font-medium ${focusRing} ${
-                  previewLocale === l ? 'border-primary bg-primary text-white' : 'border-gray-300 bg-white text-gray-700'
-                }`}
-              >
-                {l === 'en' ? 'English' : 'العربية'}
-              </button>
-            ))}
-            <span className="text-sm text-gray-600">This is how visitors will see it.</span>
-          </div>
-          <div className="rounded-xl border border-gray-200 bg-white">
-            <ArticleView
-              article={{
-                id: meta.id ?? 0,
-                ...form,
-                publishedAt: meta.publishedAt ?? new Date().toISOString(),
-              }}
-              locale={previewLocale}
+      <div className="mt-2 mb-4 flex flex-wrap items-center gap-x-6 gap-y-3">
+        <Choice
+          label="View"
+          value={previewing}
+          options={[[false, 'Both languages'], [true, 'Live preview']]}
+          onChange={setPreviewing}
+        />
+        {previewing && (
+          <>
+            <Choice label="Language" value={previewLocale} options={[['en', 'English'], ['ar', 'العربية']]} onChange={setPreviewLocale} />
+            <Choice
+              label="Preview size"
+              value={previewWidth}
+              options={[[PHONE_WIDTH, 'Phone'], [COMPUTER_WIDTH, 'Computer']]}
+              onChange={setPreviewWidth}
             />
+          </>
+        )}
+      </div>
+
+      {/* Both columns stay mounted, so switching views keeps cursors and running uploads. */}
+      <div className="grid gap-6 md:grid-cols-2">
+        {(['en', 'ar'] as Locale[]).map((l) => (
+          <LanguageColumn
+            key={l}
+            lang={l}
+            hidden={previewing && previewLocale !== l}
+            form={form}
+            onChange={change}
+            adminKey={adminKey}
+            onError={setError}
+            onAuthError={onAuthError}
+          />
+        ))}
+        {previewing && (
+          <div className="self-start rounded-xl border border-gray-200 bg-gray-100 p-3 md:sticky md:top-4">
+            <p className="mb-2 text-sm text-gray-600">This is how visitors will see it. It updates as you type.</p>
+            <PreviewFrame width={previewWidth} locale={previewLocale}>
+              <ArticleView
+                article={{
+                  id: meta.id ?? 0,
+                  ...form,
+                  publishedAt: meta.publishedAt ?? new Date().toISOString(),
+                }}
+                locale={previewLocale}
+              />
+            </PreviewFrame>
           </div>
-        </div>
-      ) : (
-        <div className="mt-2 grid gap-6 md:grid-cols-2">
-          <LanguageColumn lang="en" form={form} onChange={change} adminKey={adminKey} onError={setError} onAuthError={onAuthError} />
-          <LanguageColumn lang="ar" form={form} onChange={change} adminKey={adminKey} onError={setError} onAuthError={onAuthError} />
-        </div>
-      )}
+        )}
+      </div>
 
       {confirmLeave && (
         <ConfirmDialog
@@ -329,6 +342,37 @@ export default function ArticleEditor({ adminKey, articleId, onSaved, onBack, on
         />
       )}
     </section>
+  )
+}
+
+/** A row of buttons where exactly one is selected. */
+function Choice<T extends string | number | boolean>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string
+  value: T
+  options: [T, string][]
+  onChange: (value: T) => void
+}) {
+  return (
+    <div className="flex gap-2" role="group" aria-label={label}>
+      {options.map(([option, text]) => (
+        <button
+          key={text}
+          type="button"
+          aria-pressed={value === option}
+          onClick={() => onChange(option)}
+          className={`rounded-full border px-4 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 ${
+            value === option ? 'border-primary bg-primary text-white' : 'border-gray-300 bg-white text-gray-700'
+          }`}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -359,8 +403,11 @@ const TOOLS: { action: MarkdownAction; label: string; Icon: typeof Bold }[] = [
   { action: 'link', label: 'Link', Icon: Link2 },
 ]
 
+type Field = 'title' | 'summary' | 'body'
+
 function LanguageColumn({
   lang,
+  hidden,
   form,
   onChange,
   adminKey,
@@ -368,6 +415,7 @@ function LanguageColumn({
   onAuthError,
 }: {
   lang: 'en' | 'ar'
+  hidden: boolean
   form: ArticleFields
   onChange: (field: keyof ArticleFields, value: string) => void
   adminKey: string
@@ -377,24 +425,47 @@ function LanguageColumn({
   const c = COPY[lang]
   const bodyRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-  const pendingSelection = useRef<{ start: number; end: number } | null>(null)
+  const titleRef = useRef<HTMLInputElement>(null)
+  const summaryRef = useRef<HTMLInputElement>(null)
+  const elements = { title: titleRef, summary: summaryRef, body: bodyRef }
+  /** The field the cursor was in last, which is where Yamli text goes. */
+  const lastField = useRef<Field | null>(null)
+  const pendingSelection = useRef<{ field: Field; start: number; end: number; focus: boolean } | null>(null)
   const [uploading, setUploading] = useState(false)
+  const [latinTyping, setLatinTyping] = useState(false)
 
-  // After a toolbar edit re-renders the textarea, put the cursor where the edit left it.
+  // After a toolbar or Yamli edit re-renders the field, put the cursor where the edit left it.
   useLayoutEffect(() => {
     const sel = pendingSelection.current
-    if (sel && bodyRef.current) {
-      bodyRef.current.focus()
-      bodyRef.current.setSelectionRange(sel.start, sel.end)
+    const el = sel && elements[sel.field].current
+    if (sel && el) {
+      if (sel.focus) el.focus()
+      el.setSelectionRange(sel.start, sel.end)
       pendingSelection.current = null
     }
   })
+
+  /** Inserts text from the Yamli panel; focus stays in the panel for the next word. */
+  const insertArabic = (words: string) => {
+    const field = lastField.current ?? 'body'
+    const el = elements[field].current
+    if (!el || uploading) return
+    const end = el.value.length
+    const edit = insertWords(
+      el.value,
+      lastField.current ? el.selectionStart ?? end : end,
+      lastField.current ? el.selectionEnd ?? end : end,
+      words,
+    )
+    pendingSelection.current = { field, start: edit.selectionStart, end: edit.selectionEnd, focus: false }
+    onChange(c.fields[field], edit.value)
+  }
 
   const insert = (action: MarkdownAction) => {
     const ta = bodyRef.current
     if (!ta) return
     const edit = applyMarkdown(action, ta.value, ta.selectionStart, ta.selectionEnd)
-    pendingSelection.current = { start: edit.selectionStart, end: edit.selectionEnd }
+    pendingSelection.current = { field: 'body', start: edit.selectionStart, end: edit.selectionEnd, focus: true }
     onChange(c.fields.body, edit.value)
   }
 
@@ -409,7 +480,7 @@ function LanguageColumn({
     try {
       const url = await uploadImage(adminKey, await prepareImage(file))
       const edit = insertImage(ta.value, selectionStart, selectionEnd, url)
-      pendingSelection.current = { start: edit.selectionStart, end: edit.selectionEnd }
+      pendingSelection.current = { field: 'body', start: edit.selectionStart, end: edit.selectionEnd, focus: true }
       onChange(c.fields.body, edit.value)
     } catch (err) {
       if (err instanceof AdminAuthError) onAuthError()
@@ -424,7 +495,7 @@ function LanguageColumn({
     'rounded p-2 text-gray-700 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent'
 
   return (
-    <fieldset lang={lang} dir={c.dir} className="rounded-xl bg-white p-4 shadow-card space-y-4">
+    <fieldset lang={lang} dir={c.dir} hidden={hidden} className="min-w-0 self-start rounded-xl bg-white p-4 shadow-card space-y-4">
       {/* Floating the legend keeps it inside the card instead of on its top border */}
       <legend className="float-start mb-3 w-full text-lg font-semibold text-primary">{c.heading}</legend>
 
@@ -432,6 +503,8 @@ function LanguageColumn({
         <label htmlFor={`title-${lang}`} className="mb-1 block text-sm font-medium text-gray-700">{c.title}</label>
         <input
           id={`title-${lang}`}
+          ref={titleRef}
+          onFocus={() => (lastField.current = 'title')}
           type="text"
           maxLength={200}
           value={form[c.fields.title]}
@@ -444,6 +517,8 @@ function LanguageColumn({
         <label htmlFor={`summary-${lang}`} className="mb-1 block text-sm font-medium text-gray-700">{c.summary}</label>
         <input
           id={`summary-${lang}`}
+          ref={summaryRef}
+          onFocus={() => (lastField.current = 'summary')}
           type="text"
           maxLength={500}
           value={form[c.fields.summary]}
@@ -489,6 +564,16 @@ function LanguageColumn({
               if (file) void addPhoto(file)
             }}
           />
+          {lang === 'ar' && (
+            <button
+              type="button"
+              aria-pressed={latinTyping}
+              onClick={() => setLatinTyping((on) => !on)}
+              className={`${toolButton} inline-flex items-center gap-1 text-sm ${latinTyping ? 'bg-green-100 text-primary' : ''}`}
+            >
+              <Keyboard size={16} aria-hidden="true" /> Type with Latin letters
+            </button>
+          )}
           {uploading && (
             <span role="status" className="self-center px-2 text-sm text-gray-600">Uploading…</span>
           )}
@@ -496,6 +581,7 @@ function LanguageColumn({
         <textarea
           id={`body-${lang}`}
           ref={bodyRef}
+          onFocus={() => (lastField.current = 'body')}
           rows={16}
           maxLength={100000}
           readOnly={uploading}
@@ -503,6 +589,7 @@ function LanguageColumn({
           onChange={(e) => onChange(c.fields.body, e.target.value)}
           className={`${input} min-h-[20rem] leading-relaxed`}
         />
+        {latinTyping && <YamliPad onInsert={insertArabic} />}
       </div>
     </fieldset>
   )
