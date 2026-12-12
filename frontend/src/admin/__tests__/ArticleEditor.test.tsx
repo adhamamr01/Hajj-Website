@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   publishArticle: vi.fn(),
   unpublishArticle: vi.fn(),
   uploadImage: vi.fn(),
+  translateText: vi.fn(),
 }))
 
 // jsdom has no canvas, so the resize step is replaced.
@@ -434,5 +435,126 @@ describe('photo upload', () => {
 
     expect((await screen.findByRole('alert')).textContent).toContain('Something went wrong')
     expect(api.uploadImage).not.toHaveBeenCalled()
+  })
+})
+
+describe('translating', () => {
+  const value = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value
+  const toArabic = () => screen.getByRole('button', { name: 'Translate to Arabic' }) as HTMLButtonElement
+  const result = { title: 'عنوان مترجم', summary: 'ملخص مترجم', body: 'نص مترجم', quotations: 1 }
+
+  function writeEnglish() {
+    type('Title', 'English title')
+    type('Summary', 'English summary')
+    type('Body (Markdown)', 'English body')
+  }
+
+  it('fills the other language, says it is not reviewed, and saves nothing', async () => {
+    api.translateText.mockResolvedValue(result)
+    open()
+    expect(toArabic().disabled).toBe(true)
+    writeEnglish()
+
+    fireEvent.click(toArabic())
+
+    expect(await screen.findByText('Arabic translation not reviewed')).toBeTruthy()
+    expect(api.translateText).toHaveBeenCalledWith('k', 'en', { title: 'English title', summary: 'English summary', body: 'English body' })
+    expect([value('العنوان'), value('الملخص'), value('النص (Markdown)')]).toEqual(['عنوان مترجم', 'ملخص مترجم', 'نص مترجم'])
+    expect(value('Title')).toBe('English title')
+    expect(screen.getByText(/1 quotation was left in English/)).toBeTruthy()
+    expect(api.createArticle).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as reviewed' }))
+    expect(screen.queryByText('Arabic translation not reviewed')).toBeNull()
+  })
+
+  it('locks the editor while the translation runs', async () => {
+    let finish!: (r: typeof result) => void
+    api.translateText.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    open()
+    writeEnglish()
+    fireEvent.click(toArabic())
+
+    expect(screen.getByRole('button', { name: 'Translating…' })).toBeTruthy()
+    expect((screen.getByLabelText('Title').closest('fieldset') as HTMLFieldSetElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Save draft' }) as HTMLButtonElement).disabled).toBe(true)
+
+    finish(result)
+    await screen.findByText('Arabic translation not reviewed')
+    expect((screen.getByLabelText('Title').closest('fieldset') as HTMLFieldSetElement).disabled).toBe(false)
+  })
+
+  it('asks before replacing text, and Undo brings it back until something is edited', async () => {
+    api.translateText.mockResolvedValue(result)
+    open()
+    writeEnglish()
+    type('العنوان', 'عنواني')
+
+    fireEvent.click(toArabic())
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    expect(api.translateText).not.toHaveBeenCalled()
+
+    fireEvent.click(toArabic())
+    fireEvent.click(screen.getByRole('button', { name: 'Replace it' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+    expect(value('العنوان')).toBe('عنواني')
+    expect(value('الملخص')).toBe('')
+    expect(screen.queryByText('Arabic translation not reviewed')).toBeNull()
+
+    fireEvent.click(toArabic())
+    fireEvent.click(screen.getByRole('button', { name: 'Replace it' }))
+    await screen.findByRole('button', { name: 'Undo' })
+    type('العنوان', 'تعديل')
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+    expect(screen.getByText('Arabic translation not reviewed')).toBeTruthy()
+  })
+
+  it('keeps existing text where there was nothing to translate', async () => {
+    api.translateText.mockResolvedValue({ ...result, summary: '', body: '' })
+    open()
+    type('Title', 'Only a title')
+    type('الملخص', 'ملخصي')
+
+    fireEvent.click(toArabic())
+
+    await waitFor(() => expect(value('العنوان')).toBe('عنوان مترجم'))
+    expect(value('الملخص')).toBe('ملخصي')
+  })
+
+  it('in live preview, moves to the translation and can show the original beside it', async () => {
+    api.translateText.mockResolvedValue(result)
+    open()
+    writeEnglish()
+    fireEvent.click(screen.getByRole('button', { name: 'Live preview' }))
+    fireEvent.click(toArabic())
+
+    const frameText = () => (screen.getByTitle('Article preview') as HTMLIFrameElement).contentDocument!.body.textContent
+    const original = await screen.findByRole('button', { name: 'Original (English)' })
+    expect(frameText()).toContain('عنوان مترجم')
+
+    fireEvent.click(original)
+    expect(frameText()).toContain('English title')
+    expect(frameText()).not.toContain('عنوان مترجم')
+    expect(value('العنوان')).toBe('عنوان مترجم')
+  })
+
+  it('shows the server message when it fails and leaves the text alone', async () => {
+    api.translateText.mockRejectedValue({ response: { status: 429, data: { error: "Today's translation limit is reached." } } })
+    open()
+    writeEnglish()
+    fireEvent.click(toArabic())
+
+    expect((await screen.findByRole('alert')).textContent).toBe("Today's translation limit is reached.")
+    expect(value('العنوان')).toBe('')
+    expect(toArabic().disabled).toBe(false)
+  })
+
+  it('returns to the key screen when the key is rejected', async () => {
+    const { AdminAuthError } = await import('../adminApi')
+    api.translateText.mockRejectedValue(new AdminAuthError())
+    open()
+    writeEnglish()
+    fireEvent.click(toArabic())
+    await waitFor(() => expect(onAuthError).toHaveBeenCalled())
   })
 })
